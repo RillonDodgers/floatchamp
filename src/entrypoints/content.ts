@@ -63,6 +63,7 @@ const state = {
   badgesCache: new Map<string, BadgeRecord>(),
   bttvGlobalEmotes: new Map<string, BttvEmoteRecord>(),
   bttvLoadPromise: null as Promise<void> | null,
+  originalChatNodes: new WeakMap<HTMLElement, Node[]>(),
   observedPickers: new WeakSet<HTMLElement>(),
   hydrated: false,
 };
@@ -491,8 +492,11 @@ function clearRenderedBadges() {
 }
 
 function syncBttvMessage(textElement: HTMLElement) {
-  if (!textElement.dataset.fpOriginalHtml) {
-    textElement.dataset.fpOriginalHtml = textElement.innerHTML;
+  if (!state.originalChatNodes.has(textElement)) {
+    state.originalChatNodes.set(
+      textElement,
+      Array.from(textElement.childNodes, (node) => node.cloneNode(true)),
+    );
   }
 
   if (!state.bttvEmotesEnabled) {
@@ -510,9 +514,13 @@ async function renderBttvEmotes(textElement: HTMLElement) {
 
   await ensureBttvGlobalEmotes();
 
-  const originalHtml = textElement.dataset.fpOriginalHtml ?? textElement.innerHTML;
+  const originalNodes = state.originalChatNodes.get(textElement);
+  if (!originalNodes) {
+    return;
+  }
+
   const temp = document.createElement('span');
-  temp.innerHTML = originalHtml;
+  temp.replaceChildren(...originalNodes.map((node) => node.cloneNode(true)));
 
   const walker = document.createTreeWalker(temp, NodeFilter.SHOW_TEXT);
   const textNodes: Text[] = [];
@@ -532,7 +540,7 @@ async function renderBttvEmotes(textElement: HTMLElement) {
     }
   }
 
-  textElement.innerHTML = temp.innerHTML;
+  textElement.replaceChildren(...Array.from(temp.childNodes));
   textElement.dataset.fpBttvRendered = 'true';
 }
 
@@ -590,14 +598,12 @@ function restoreBttvMessages(root: HTMLElement) {
 }
 
 function restoreOriginalChatText(textElement: HTMLElement) {
-  const originalHtml = textElement.dataset.fpOriginalHtml;
-  if (!originalHtml) {
+  const originalNodes = state.originalChatNodes.get(textElement);
+  if (!originalNodes) {
     return;
   }
 
-  if (textElement.innerHTML !== originalHtml) {
-    textElement.innerHTML = originalHtml;
-  }
+  textElement.replaceChildren(...originalNodes.map((node) => node.cloneNode(true)));
 
   delete textElement.dataset.fpBttvRendered;
 }
@@ -822,20 +828,12 @@ function ensureExtensionSettingsSection(root: HTMLElement) {
 
     const section = document.createElement('div');
     section.className = `_settingsSection_1ux7b_31 fp-extension-settings`;
-    section.innerHTML = `
-      <div class="${CHAT_SETTINGS_SECTION_TITLE_CLASS}">Floatchamp</div>
-      <p class="fp-setting-subtitle">Extension controls for badges and BTTV emotes.</p>
-      <label class="${CHAT_CHECKBOX_INPUT_CLASS}">
-        <input type="checkbox" data-fp-setting="${BADGES_ENABLED_KEY}">
-        <div class="${CHAT_CHECKBOX_INDICATOR_CLASS}"></div>
-        <span class="${CHAT_CHECKBOX_LABEL_CLASS}">Show chat badges</span>
-      </label>
-      <label class="${CHAT_CHECKBOX_INPUT_CLASS}">
-        <input type="checkbox" data-fp-setting="${BTTV_EMOTES_ENABLED_KEY}">
-        <div class="${CHAT_CHECKBOX_INDICATOR_CLASS}"></div>
-        <span class="${CHAT_CHECKBOX_LABEL_CLASS}">Render BTTV global emotes</span>
-      </label>
-    `;
+    section.append(
+      createSettingsTitle(document, 'Floatchamp'),
+      createSettingsSubtitle(document, 'Extension controls for badges and BTTV emotes.'),
+      createSettingsToggle(document, BADGES_ENABLED_KEY, 'Show chat badges'),
+      createSettingsToggle(document, BTTV_EMOTES_ENABLED_KEY, 'Render BTTV global emotes'),
+    );
 
     bindExtensionSettingsEvents(section);
     const firstNativeSection = panel.querySelector<HTMLElement>(`${CHAT_SETTINGS_SECTION_SELECTOR}:not(${EXTENSION_SETTINGS_SECTION_SELECTOR})`);
@@ -846,6 +844,39 @@ function ensureExtensionSettingsSection(root: HTMLElement) {
     }
     syncExtensionSettingsSection(panel);
   }
+}
+
+function createSettingsTitle(documentRef: Document, text: string) {
+  const title = documentRef.createElement('div');
+  title.className = CHAT_SETTINGS_SECTION_TITLE_CLASS;
+  title.textContent = text;
+  return title;
+}
+
+function createSettingsSubtitle(documentRef: Document, text: string) {
+  const subtitle = documentRef.createElement('p');
+  subtitle.className = 'fp-setting-subtitle';
+  subtitle.textContent = text;
+  return subtitle;
+}
+
+function createSettingsToggle(documentRef: Document, key: string, labelText: string) {
+  const label = documentRef.createElement('label');
+  label.className = CHAT_CHECKBOX_INPUT_CLASS;
+
+  const input = documentRef.createElement('input');
+  input.type = 'checkbox';
+  input.dataset.fpSetting = key;
+
+  const indicator = documentRef.createElement('div');
+  indicator.className = CHAT_CHECKBOX_INDICATOR_CLASS;
+
+  const text = documentRef.createElement('span');
+  text.className = CHAT_CHECKBOX_LABEL_CLASS;
+  text.textContent = labelText;
+
+  label.append(input, indicator, text);
+  return label;
 }
 
 function bindExtensionSettingsEvents(section: HTMLElement) {
